@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.util.GsonHelper;
+import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.device.DeviceManager;
@@ -262,6 +263,9 @@ public abstract class Pipeline {
             }
         }
 
+        private static int diagUpdateUniformsCount = 0;
+        private static final int DIAG_UPDATE_UNIFORMS_MAX = 5;
+
         private void updateUniforms(UniformBuffer globalUB) {
             int i = 0;
             for (UBO ubo : pipeline.buffers) {
@@ -278,6 +282,20 @@ public abstract class Pipeline {
 
                 if (!useOwnUB) {
                     long writePtr = ub.getPointer();
+
+                    // DIAGNOSTIC: Log UBO binding details for ManualUBO (entity shaders)
+                    if (ubo instanceof ManualUBO manualUbo && diagUpdateUniformsCount < DIAG_UPDATE_UNIFORMS_MAX) {
+                        String diagName = manualUbo.getSrcPtr() != 0 ? "ManualUBO" : "ManualUBO(no-src)";
+                        if (manualUbo.getSrcSize() > 0) {
+                            diagUpdateUniformsCount++;
+                            Initializer.LOGGER.info("[UBO_BIND_DIAG] Pipeline.updateUniforms: " +
+                                "dynamicOffset={}, alignedSize={}, uboSize={}, " +
+                                "globalUB.usedBytes={}, writePtr=0x{}, srcSize={}",
+                                currentOffset, alignedSize, ubo.getSize(),
+                                ub.getUsedBytes(), Long.toHexString(writePtr), manualUbo.getSrcSize());
+                        }
+                    }
+
                     ubo.update(writePtr);
                     ub.updateOffset(alignedSize);
                 }

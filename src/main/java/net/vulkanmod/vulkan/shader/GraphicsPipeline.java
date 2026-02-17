@@ -343,6 +343,7 @@ public class GraphicsPipeline extends Pipeline {
                             offset += 8;
                         }
                         case SHORT -> {
+                            posDescription.offset(offset);
                             if (elementCount <= 2) {
                                 posDescription.format(VK_FORMAT_R16G16_SINT);
                                 offset += 4;
@@ -350,17 +351,17 @@ public class GraphicsPipeline extends Pipeline {
                                 posDescription.format(VK_FORMAT_R16G16B16A16_SINT);
                                 offset += elementCount * 2;
                             }
-                            posDescription.offset(offset);
                         }
                         case USHORT -> {
+                            posDescription.offset(offset);
                             if (elementCount <= 2) {
                                 posDescription.format(VK_FORMAT_R16G16_UINT);
                                 offset += 4;
                             } else {
-                                posDescription.format(VK_FORMAT_R16G16B16A16_UINT);
+                                // Use SINT to match shader's ivec3 (e.g. iris_Entity)
+                                posDescription.format(VK_FORMAT_R16G16B16A16_SINT);
                                 offset += elementCount * 2;
                             }
-                            posDescription.offset(offset);
                         }
                     }
                 }

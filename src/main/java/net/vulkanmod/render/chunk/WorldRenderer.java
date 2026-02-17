@@ -333,6 +333,8 @@ public class WorldRenderer {
         GraphicsPipeline pipeline = PipelineManager.getTerrainShader(terrainRenderType);
         renderer.bindGraphicsPipeline(pipeline);
 
+        // Ensure lightmap texture is properly bound for terrain rendering
+        this.minecraft.gameRenderer.lightTexture().turnOnLightLayer();
         VTextureSelector.bindShaderTextures(pipeline);
 
         IndexBuffer indexBuffer = Renderer.getDrawer().getQuadsIndexBuffer().getIndexBuffer();
@@ -399,12 +401,13 @@ public class WorldRenderer {
 
             Iterator<RenderSection> iterator = this.sectionGraph.getSectionQueue().iterator(false);
 
-            while (iterator.hasNext() && j < 15) {
+            while (iterator.hasNext() && j < 200) {
                 RenderSection section = iterator.next();
 
-                section.resortTransparency(this.taskDispatcher);
-
-                ++j;
+                if (section.getCompiledSection().hasTransparencyState()) {
+                    section.resortTransparency(this.taskDispatcher);
+                    ++j;
+                }
             }
         }
 

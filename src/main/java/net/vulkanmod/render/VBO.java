@@ -7,6 +7,7 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.vulkanmod.interfaces.ShaderMixed;
+import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.memory.AutoIndexBuffer;
@@ -30,6 +31,10 @@ public class VBO {
     private VertexFormat.Mode mode;
 
     private boolean autoIndexed = false;
+
+    private static int diagVboDrawCount = 0;
+    private static int diagVboDrawWithShaderCount = 0;
+    private static final int DIAG_VBO_MAX = 20;
 
     public VBO() {}
 
@@ -108,6 +113,12 @@ public class VBO {
         if (this.indexCount != 0) {
             RenderSystem.assertOnRenderThread();
 
+            if (diagVboDrawWithShaderCount < DIAG_VBO_MAX) {
+                diagVboDrawWithShaderCount++;
+                Initializer.LOGGER.info("[VBO_DRAW_SHADER] shader='{}' class={} indexCount={} vtxCount={} mode={}",
+                    shader.getName(), shader.getClass().getSimpleName(), this.indexCount, this.vertexCount, this.mode);
+            }
+
             RenderSystem.setShader(() -> shader);
 
             GraphicsPipeline pipeline = ((ShaderMixed) shader).getPipeline();
@@ -149,6 +160,18 @@ public class VBO {
     public void draw() {
         if (this.indexCount != 0) {
             RenderSystem.assertOnRenderThread();
+
+            if (diagVboDrawCount < DIAG_VBO_MAX) {
+                diagVboDrawCount++;
+                Renderer renderer2 = Renderer.getInstance();
+                Pipeline bp = renderer2.getBoundPipeline();
+                long vbId = this.vertexBuffer != null ? this.vertexBuffer.getId() : -1;
+                long vbOff = this.vertexBuffer != null ? this.vertexBuffer.getOffset() : -1;
+                long ibId = this.indexBuffer != null ? this.indexBuffer.getId() : -1;
+                Initializer.LOGGER.info("[VBO_DRAW] indexCount={} vtxCount={} mode={} vbId={} vbOffset={} ibId={} pipeline={}",
+                    this.indexCount, this.vertexCount, this.mode, vbId, vbOff, ibId,
+                    bp != null ? bp.getClass().getSimpleName() : "null");
+            }
 
             Renderer renderer = Renderer.getInstance();
             Pipeline pipeline = renderer.getBoundPipeline();

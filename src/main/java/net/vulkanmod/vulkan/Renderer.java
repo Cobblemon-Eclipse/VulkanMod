@@ -523,6 +523,10 @@ public class Renderer {
         return boundRenderPass;
     }
 
+    public Framebuffer getBoundFramebuffer() {
+        return boundFramebuffer;
+    }
+
     public void setMainPass(MainPass mainPass) {
         this.mainPass = mainPass;
     }
@@ -535,8 +539,19 @@ public class Renderer {
         this.onResizeCallbacks.add(runnable);
     }
 
+    private static int diagBindFailCount = 0;
+
     public void bindGraphicsPipeline(GraphicsPipeline pipeline) {
-        if (boundRenderPass == null || currentCmdBuffer == null) return;
+        if (boundRenderPass == null || currentCmdBuffer == null) {
+            if (diagBindFailCount < 10) {
+                diagBindFailCount++;
+                Initializer.LOGGER.error("[PIPELINE_BIND_DIAG] bindGraphicsPipeline FAILED: renderPass={} cmdBuffer={} pipeline={}",
+                    boundRenderPass != null ? "active" : "NULL",
+                    currentCmdBuffer != null ? "active" : "NULL",
+                    pipeline.getClass().getSimpleName());
+            }
+            return;
+        }
 
         VkCommandBuffer commandBuffer = currentCmdBuffer;
 
@@ -545,10 +560,22 @@ public class Renderer {
         try {
             handle = pipeline.getHandle(currentState);
         } catch (Exception e) {
+            if (diagBindFailCount < 10) {
+                diagBindFailCount++;
+                Initializer.LOGGER.error("[PIPELINE_BIND_DIAG] pipeline.getHandle() THREW for state={}: {}",
+                    currentState, e.getMessage());
+                e.printStackTrace();
+            }
             return;
         }
 
-        if (handle == 0) return;
+        if (handle == 0) {
+            if (diagBindFailCount < 10) {
+                diagBindFailCount++;
+                Initializer.LOGGER.error("[PIPELINE_BIND_DIAG] pipeline.getHandle() returned 0 for state={}", currentState);
+            }
+            return;
+        }
 
         if (boundPipelineHandle == handle) return;
 

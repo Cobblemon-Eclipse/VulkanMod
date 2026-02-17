@@ -187,19 +187,6 @@ public class RenderPass {
 
     public void beginRenderPass(VkCommandBuffer commandBuffer, long framebufferId, MemoryStack stack) {
         int colorCount = getColorAttachmentCount();
-
-        // Transition all color attachments to COLOR_ATTACHMENT_OPTIMAL
-        for (int c = 0; c < colorCount; c++) {
-            VulkanImage colorImg = framebuffer.getColorAttachment(c);
-            if (colorImg != null && colorImg.getCurrentLayout() != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
-                colorImg.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            }
-        }
-
-        if (depthAttachmentInfo != null
-                && framebuffer.getDepthAttachment().getCurrentLayout() != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
-            framebuffer.getDepthAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-
         VkRenderPassBeginInfo renderPassInfo = VkRenderPassBeginInfo.calloc(stack);
         renderPassInfo.sType$Default();
         renderPassInfo.renderPass(this.id);
@@ -228,18 +215,6 @@ public class RenderPass {
 
     public void endRenderPass(VkCommandBuffer commandBuffer) {
         vkCmdEndRenderPass(commandBuffer);
-
-        int colorCount = getColorAttachmentCount();
-        for (int c = 0; c < colorCount; c++) {
-            AttachmentInfo info = (colorAttachmentInfos != null) ? colorAttachmentInfos.get(c) : colorAttachmentInfo;
-            VulkanImage colorImg = framebuffer.getColorAttachment(c);
-            if (info != null && colorImg != null) {
-                colorImg.setCurrentLayout(info.finalLayout);
-            }
-        }
-
-        if (depthAttachmentInfo != null)
-            framebuffer.getDepthAttachment().setCurrentLayout(depthAttachmentInfo.finalLayout);
 
         Renderer.getInstance().setBoundRenderPass(null);
     }
@@ -299,6 +274,20 @@ public class RenderPass {
 
     public void endDynamicRendering(VkCommandBuffer commandBuffer) {
         KHRDynamicRendering.vkCmdEndRenderingKHR(commandBuffer);
+
+        int colorCount = getColorAttachmentCount();
+        for (int c = 0; c < colorCount; c++) {
+            AttachmentInfo info = (colorAttachmentInfos != null) ? colorAttachmentInfos.get(c) : colorAttachmentInfo;
+            VulkanImage colorImg = framebuffer.getColorAttachment(c);
+            if (info != null && colorImg != null) {
+                colorImg.setCurrentLayout(info.finalLayout);
+            }
+        }
+
+        if (depthAttachmentInfo != null)
+            framebuffer.getDepthAttachment().setCurrentLayout(depthAttachmentInfo.finalLayout);
+
+        Renderer.getInstance().setBoundRenderPass(null);
     }
 
     public Framebuffer getFramebuffer() {
