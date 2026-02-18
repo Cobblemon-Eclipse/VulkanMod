@@ -85,6 +85,13 @@ public class RenderPass {
 
                 for (int c = 0; c < colorCount; c++) {
                     AttachmentInfo info = (colorAttachmentInfos != null) ? colorAttachmentInfos.get(c) : colorAttachmentInfo;
+                    // CLEAR/DONT_CARE: content is discarded, UNDEFINED avoids tracking desync.
+                    // LOAD: use info.finalLayout as initialLayout. The image is left in
+                    // finalLayout by the previous render pass (or clear operation), so this
+                    // matches the actual layout. The render pass internally transitions from
+                    // initialLayout to the subpass layout (COLOR_ATTACHMENT_OPTIMAL).
+                    int colorInitLayout = (info.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR || info.loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                            ? VK_IMAGE_LAYOUT_UNDEFINED : info.finalLayout;
                     VkAttachmentDescription colorDesc = attachments.get(i);
                     colorDesc.format(info.format)
                             .samples(VK_SAMPLE_COUNT_1_BIT)
@@ -92,7 +99,7 @@ public class RenderPass {
                             .storeOp(info.storeOp)
                             .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
                             .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
-                            .initialLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                            .initialLayout(colorInitLayout)
                             .finalLayout(info.finalLayout);
 
                     colorRefs.get(c)
@@ -108,6 +115,9 @@ public class RenderPass {
 
             // Depth-Stencil attachment
             if (depthAttachmentInfo != null) {
+                // Same as color: UNDEFINED for CLEAR/DONT_CARE, finalLayout for LOAD.
+                int depthInitLayout = (depthAttachmentInfo.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR || depthAttachmentInfo.loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                        ? VK_IMAGE_LAYOUT_UNDEFINED : depthAttachmentInfo.finalLayout;
                 VkAttachmentDescription depthAttachment = attachments.get(i);
                 depthAttachment.format(depthAttachmentInfo.format)
                         .samples(VK_SAMPLE_COUNT_1_BIT)
@@ -115,7 +125,7 @@ public class RenderPass {
                         .storeOp(depthAttachmentInfo.storeOp)
                         .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
                         .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
-                        .initialLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                        .initialLayout(depthInitLayout)
                         .finalLayout(depthAttachmentInfo.finalLayout);
 
                 VkAttachmentReference depthAttachmentRef = VkAttachmentReference.calloc(stack)
@@ -130,48 +140,90 @@ public class RenderPass {
                     .pAttachments(attachments)
                     .pSubpasses(subpass);
 
-            //Layout transition subpass dependency
+            // Subpass dependencies for layout transitions and synchronization.
+            // We need up to 2 dependencies: input (EXTERNAL→0) and output (0→EXTERNAL).
             boolean needsShaderReadDep = false;
             boolean needsPresentDep = false;
+            boolean needsInputDep = false;
 
-            // Check if any color attachment transitions to SHADER_READ_ONLY
+            // Check if any color attachment uses LOAD with a non-attachment initialLayout.
+            // When initialLayout != subpass layout, the render pass does an implicit
+            // layout transition that needs proper synchronization via input dependency.
             AttachmentInfo refInfo = colorAttachmentInfo;
             if (refInfo != null) {
                 if (refInfo.finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) needsPresentDep = true;
                 if (refInfo.finalLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) needsShaderReadDep = true;
+                if (refInfo.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD
+                        && refInfo.finalLayout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+                    needsInputDep = true;
+                }
             }
-            // Check depth attachment too — shadow maps need proper synchronization
-            if (depthAttachmentInfo != null && depthAttachmentInfo.finalLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
-                needsShaderReadDep = true;
+            if (depthAttachmentInfo != null) {
+                if (depthAttachmentInfo.finalLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                    needsShaderReadDep = true;
+                }
+                if (depthAttachmentInfo.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD
+                        && depthAttachmentInfo.finalLayout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
+                    needsInputDep = true;
+                }
             }
 
-            if (needsPresentDep) {
-                VkSubpassDependency.Buffer subpassDependencies = VkSubpassDependency.calloc(1, stack);
-                subpassDependencies.get(0)
-                        .srcSubpass(VK_SUBPASS_EXTERNAL)
-                        .dstSubpass(0)
-                        .srcStageMask(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT)
-                        .dstStageMask(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT)
-                        .srcAccessMask(0)
-                        .dstAccessMask(0);
-                renderPassInfo.pDependencies(subpassDependencies);
-            } else if (needsShaderReadDep) {
-                // Include BOTH color and depth write synchronization so subsequent
-                // fragment shader reads see all written data (e.g., shadow depth maps).
-                int srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-                        | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
-                        | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-                int srcAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
-                        | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            // Count how many dependencies we need
+            int depCount = 0;
+            if (needsInputDep) depCount++;
+            if (needsPresentDep || needsShaderReadDep) depCount++;
 
-                VkSubpassDependency.Buffer subpassDependencies = VkSubpassDependency.calloc(1, stack);
-                subpassDependencies.get(0)
-                        .srcSubpass(0)
-                        .dstSubpass(VK_SUBPASS_EXTERNAL)
-                        .srcStageMask(srcStage)
-                        .dstStageMask(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
-                        .srcAccessMask(srcAccess)
-                        .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            if (depCount > 0) {
+                VkSubpassDependency.Buffer subpassDependencies = VkSubpassDependency.calloc(depCount, stack);
+                int depIdx = 0;
+
+                // Input dependency: synchronize previous operations with the render pass's
+                // implicit initialLayout → subpass layout transition.
+                if (needsInputDep) {
+                    subpassDependencies.get(depIdx++)
+                            .srcSubpass(VK_SUBPASS_EXTERNAL)
+                            .dstSubpass(0)
+                            .srcStageMask(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                                    | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                    | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+                                    | VK_PIPELINE_STAGE_TRANSFER_BIT)
+                            .dstStageMask(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                    | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT)
+                            .srcAccessMask(VK_ACCESS_SHADER_READ_BIT
+                                    | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                                    | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                                    | VK_ACCESS_TRANSFER_WRITE_BIT)
+                            .dstAccessMask(VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
+                                    | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                                    | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                                    | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+                }
+
+                // Output dependency
+                if (needsPresentDep) {
+                    subpassDependencies.get(depIdx)
+                            .srcSubpass(VK_SUBPASS_EXTERNAL)
+                            .dstSubpass(0)
+                            .srcStageMask(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT)
+                            .dstStageMask(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT)
+                            .srcAccessMask(0)
+                            .dstAccessMask(0);
+                } else if (needsShaderReadDep) {
+                    int srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                            | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                            | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                    int srcAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                            | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+                    subpassDependencies.get(depIdx)
+                            .srcSubpass(0)
+                            .dstSubpass(VK_SUBPASS_EXTERNAL)
+                            .srcStageMask(srcStage)
+                            .dstStageMask(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
+                            .srcAccessMask(srcAccess)
+                            .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+                }
+
                 renderPassInfo.pDependencies(subpassDependencies);
             }
 
@@ -215,6 +267,21 @@ public class RenderPass {
 
     public void endRenderPass(VkCommandBuffer commandBuffer) {
         vkCmdEndRenderPass(commandBuffer);
+
+        // Update tracked image layouts to match finalLayout (mirrors endDynamicRendering).
+        // vkCmdEndRenderPass physically transitions images to finalLayout, but without
+        // updating VulkanImage.currentLayout the tracking becomes stale, causing
+        // subsequent transitionImageLayout calls to use wrong oldLayout in barriers.
+        int colorCount = getColorAttachmentCount();
+        for (int c = 0; c < colorCount; c++) {
+            AttachmentInfo info = (colorAttachmentInfos != null) ? colorAttachmentInfos.get(c) : colorAttachmentInfo;
+            VulkanImage colorImg = framebuffer.getColorAttachment(c);
+            if (info != null && colorImg != null) {
+                colorImg.setCurrentLayout(info.finalLayout);
+            }
+        }
+        if (depthAttachmentInfo != null && framebuffer.getDepthAttachment() != null)
+            framebuffer.getDepthAttachment().setCurrentLayout(depthAttachmentInfo.finalLayout);
 
         Renderer.getInstance().setBoundRenderPass(null);
     }

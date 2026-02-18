@@ -373,7 +373,7 @@ public class Renderer {
     }
 
     public void endRenderPass(VkCommandBuffer commandBuffer) {
-        if (skipRendering || this.boundFramebuffer == null)
+        if (skipRendering || this.boundFramebuffer == null || !recordingCmds)
             return;
 
         if (!DYNAMIC_RENDERING)

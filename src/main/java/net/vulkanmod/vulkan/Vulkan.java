@@ -67,6 +67,12 @@ public class Vulkan {
             extensions.add(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
         }
 
+        // VK_KHR_maintenance4 relaxes SPIR-V interface matching rules:
+        // allows vec3 vertex output → vec2 fragment input (truncation).
+        // Required for shader packs that declare different-sized varyings
+        // between vertex and fragment stages (valid in OpenGL, strict in Vulkan).
+        extensions.add("VK_KHR_maintenance4");
+
         return new HashSet<>(extensions);
     }
 

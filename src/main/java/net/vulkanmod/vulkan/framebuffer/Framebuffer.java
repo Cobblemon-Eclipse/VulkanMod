@@ -140,6 +140,12 @@ public class Framebuffer {
     }
 
     public void beginRenderPass(VkCommandBuffer commandBuffer, RenderPass renderPass, MemoryStack stack) {
+        // Layout transition is handled by the render pass internally:
+        // initialLayout (= finalLayout from previous pass, e.g. SHADER_READ_ONLY)
+        // is transitioned to the subpass layout (COLOR_ATTACHMENT_OPTIMAL) automatically.
+        // An input subpass dependency (EXTERNAL→0) ensures proper synchronization.
+        // Explicit barriers are NOT needed and would set the WRONG layout.
+
         if (!DYNAMIC_RENDERING) {
             long framebufferId = this.getFramebufferId(renderPass);
             renderPass.beginRenderPass(commandBuffer, framebufferId, stack);
@@ -152,6 +158,23 @@ public class Framebuffer {
 
         Renderer.setViewport(0, 0, this.width, this.height);
         Renderer.setScissor(0, 0, this.width, this.height);
+    }
+
+    /**
+     * Transitions all color and depth attachments to the layouts expected by render passes.
+     * Safe to call redundantly — skips images already in the correct layout.
+     */
+    public void transitionAttachmentsForRendering(MemoryStack stack, VkCommandBuffer commandBuffer) {
+        int colorCount = getColorAttachmentCount();
+        for (int i = 0; i < colorCount; i++) {
+            VulkanImage img = getColorAttachment(i);
+            if (img != null && img.getCurrentLayout() != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+                VulkanImage.transitionImageLayout(stack, commandBuffer, img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            }
+        }
+        if (depthAttachment != null && depthAttachment.getCurrentLayout() != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
+            VulkanImage.transitionImageLayout(stack, commandBuffer, depthAttachment, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        }
     }
 
     protected long getFramebufferId(RenderPass renderPass) {
