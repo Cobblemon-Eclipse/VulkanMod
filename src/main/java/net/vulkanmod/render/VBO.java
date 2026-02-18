@@ -7,7 +7,6 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.vulkanmod.interfaces.ShaderMixed;
-import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
 import net.vulkanmod.vulkan.memory.AutoIndexBuffer;
@@ -31,10 +30,6 @@ public class VBO {
     private VertexFormat.Mode mode;
 
     private boolean autoIndexed = false;
-
-    private static int diagVboDrawCount = 0;
-    private static int diagVboDrawWithShaderCount = 0;
-    private static final int DIAG_VBO_MAX = 20;
 
     public VBO() {}
 
@@ -113,22 +108,28 @@ public class VBO {
         if (this.indexCount != 0) {
             RenderSystem.assertOnRenderThread();
 
-            if (diagVboDrawWithShaderCount < DIAG_VBO_MAX) {
-                diagVboDrawWithShaderCount++;
-                Initializer.LOGGER.info("[VBO_DRAW_SHADER] shader='{}' class={} indexCount={} vtxCount={} mode={}",
-                    shader.getName(), shader.getClass().getSimpleName(), this.indexCount, this.vertexCount, this.mode);
-            }
-
             RenderSystem.setShader(() -> shader);
+
+            // Set RenderSystem model-view to the passed MV so that Iris ExtendedShader
+            // picks up the correct camera rotation for iris_ModelViewMat.
+            // Do NOT set the projection — ExtendedShader.apply() has its own infinity fix
+            // that correctly rebuilds iris_ProjMat from FOV. Setting it to the CapturedState
+            // projection (which may have wrong values from early-frame FOV computation)
+            // would override that fix.
+            Matrix4f savedMV = new Matrix4f(RenderSystem.getModelViewMatrix());
+            RenderSystem.getModelViewMatrix().set(MV);
+
+            ((ShaderMixed) shader).updateUniformsOnly();
 
             GraphicsPipeline pipeline = ((ShaderMixed) shader).getPipeline();
             if (pipeline == null) {
-                // Shader has no Vulkan pipeline (pipeline creation may have failed)
+                RenderSystem.getModelViewMatrix().set(savedMV);
                 return;
             }
 
             drawWithShader(MV, P, pipeline);
 
+            RenderSystem.getModelViewMatrix().set(savedMV);
         }
     }
 
@@ -160,18 +161,6 @@ public class VBO {
     public void draw() {
         if (this.indexCount != 0) {
             RenderSystem.assertOnRenderThread();
-
-            if (diagVboDrawCount < DIAG_VBO_MAX) {
-                diagVboDrawCount++;
-                Renderer renderer2 = Renderer.getInstance();
-                Pipeline bp = renderer2.getBoundPipeline();
-                long vbId = this.vertexBuffer != null ? this.vertexBuffer.getId() : -1;
-                long vbOff = this.vertexBuffer != null ? this.vertexBuffer.getOffset() : -1;
-                long ibId = this.indexBuffer != null ? this.indexBuffer.getId() : -1;
-                Initializer.LOGGER.info("[VBO_DRAW] indexCount={} vtxCount={} mode={} vbId={} vbOffset={} ibId={} pipeline={}",
-                    this.indexCount, this.vertexCount, this.mode, vbId, vbOff, ibId,
-                    bp != null ? bp.getClass().getSimpleName() : "null");
-            }
 
             Renderer renderer = Renderer.getInstance();
             Pipeline pipeline = renderer.getBoundPipeline();
